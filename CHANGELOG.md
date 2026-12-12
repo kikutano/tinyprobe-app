@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- **Endpoints first**, as in Postman or Bruno (tinyprobe's M8-2): the sidebar lists the **Collections** (one per API file) with their endpoints and a filter, then the workflows, the history and the global variables. A folder opens on its first endpoint.
+- **An endpoint is a request you send**: the method and the URL with ▶ Send next to them, a line saying where it goes (`Sends http://localhost:5180/products · baseUrl from env.local.yaml`, updated as you type), and its values, headers, body and auth set in tabs. The response shows under it: status, time, size, the body in colors (Copy) and the headers. It stays there while the page is open, for each endpoint.
+- **When nothing answers**, the response says why (`Connection refused (localhost:5180)`) and what to check: is the backend running, and where `baseUrl` points, with a link to the environment.
+- **Start here: use AI to build the collection.** A folder without tinyprobe files shows how to connect tinyprobe to your coding agent (Claude Code, VS Code with Copilot, Cursor) and the prompt to give it; the first endpoint opens when the files appear. **+ New endpoint** stays one click away.
+- **The environment picks itself**: with nothing chosen yet, `env.local.yaml` (what `tinyprobe init` writes) is picked; ✎ next to the menu opens it.
+- The folder button shows the project's name (`tinyprobe-playground`), not `tinyprobe`.
+
 ## 0.4.18
 
 - **Where an endpoint uses a global variable**: the Uses line says where the endpoint writes it, `token: in the Authorization header (auth set bearer) · saved from login endpoint`, also in the path, the body, a form or Basic and OAuth2 auth.

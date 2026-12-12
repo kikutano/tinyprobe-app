@@ -29,6 +29,7 @@ export async function openRoot(root) {
   state.root = root;
   state.environment = recall(`env:${root}`, null);
   state.selection = { kind: 'home' };
+  state.pickFirst = true;
   // The last run of each workflow, as recordOutcome keeps it; one of a file no longer there is dropped below.
   state.outcomes = new Map(Object.entries(recall(`outcomes:${root}`, {})).filter(([, o]) => o && typeof o === 'object'));
   remember('root', root);
@@ -61,9 +62,21 @@ export async function loadListing({ quiet = false } = {}) {
   }
   progress(null);
   state.model = model(state.listing);
+  // Endpoint first (M8-2): a folder opens on its first endpoint, one without tinyprobe files on the way in (the AI
+  // creates the project); when the files appear while the way in is shown, their first endpoint opens.
+  if (state.pickFirst || state.selection.kind === 'start') {
+    const first = state.model.apis.find(a => a.endpoints.length > 0);
+    const empty = state.model.apis.length + state.model.workflows.length + state.model.sequences.length + state.model.invalid.length === 0;
+    if (first) state.selection = { kind: 'endpoint', file: first.path, name: first.endpoints[0].name };
+    else if (state.pickFirst) state.selection = { kind: empty ? 'start' : 'home' };
+    state.pickFirst = false;
+  }
   if (state.environment && !state.listing.environments.includes(state.environment)) state.environment = null;
-  // One environment file: nothing to choose.
-  if (!state.environment && state.listing.environments.length === 1 && recall(`env:${state.root}`, undefined) === undefined) state.environment = state.listing.environments[0];
+  // Nothing chosen yet: env.local.yaml, the file `tinyprobe init` writes for the local backend, or the only one.
+  if (!state.environment && recall(`env:${state.root}`, undefined) === undefined) {
+    const envs = state.listing.environments;
+    state.environment = envs.find(path => baseName(path) === 'env.local.yaml') ?? (envs.length === 1 ? envs[0] : null);
+  }
   await loadVariables();
   await loadGlobals();
   if (quiet && holdsInput()) {

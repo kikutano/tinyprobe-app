@@ -1,11 +1,12 @@
 // Rendering: the top bar, the sidebar and the view of the selection.
-import { $, api, baseName, h, recall, remember, RestartError, showMessage, state } from './base.js';
+import { $, api, baseName, h, projectName, recall, remember, RestartError, showMessage, state } from './base.js';
 import { authView, endpointEditView, yamlView } from './views/editor.js';
 import { endpointView } from './views/endpoint.js';
 import { environmentView } from './views/environment.js';
 import { globalsView } from './globals.js';
 import { historyView } from './views/history.js';
 import { homeView, installView, welcomeView } from './views/home.js';
+import { aiStartView, isEmptyFolder } from './views/start-ai.js';
 import { newRequestView } from './views/request.js';
 import { newWorkflowView, stepEditView } from './views/steps.js';
 import { sequenceView, workflowView } from './views/workflow.js';
@@ -32,11 +33,12 @@ export function renderChrome() {
   const ready = Boolean(state.info?.tinyprobe && state.root && state.listing);
   const folderButton = $('folder-button');
   folderButton.hidden = !state.info?.tinyprobe || !state.root;
-  folderButton.replaceChildren(h('span', null, '📁'), h('span', null, baseName(state.root ?? '')), h('span', { 'aria-hidden': 'true' }, '▾'));
+  folderButton.replaceChildren(h('span', null, '📁'), h('span', null, projectName(state.root)), h('span', { 'aria-hidden': 'true' }, '▾'));
   folderButton.title = state.root ?? '';
   $('refresh').hidden = !ready;
   $('env-label').hidden = !ready;
   $('env-add').hidden = !ready;
+  $('env-edit').hidden = !ready;
   $('shell').classList.toggle('no-sidebar', !ready);
   if (ready) {
     const select = $('env');
@@ -79,47 +81,59 @@ export function renderSidebar() {
 
   const selected = state.selection;
   const isSelected = (kind, file, name) => selected.kind === kind && selected.file === file && (name === undefined || selected.name === name);
-
+  const filter = state.filter.trim().toLowerCase();
   const groups = [];
-  // The overview, the environment and the history first: the list of endpoints can be long.
-  groups.push(h('div', { class: 'group' }, h('ul', { class: 'tree' },
-    h('li', null, item({ label: 'Overview', mark: '⌂', selected: selected.kind === 'home', onclick: () => select({ kind: 'home' }) })),
-    h('li', null, item({ mark: '⚙', label: state.environment ? `Environment: ${baseName(state.environment)}` : 'Environment', selected: selected.kind === 'environment', onclick: () => select({ kind: 'environment' }) })),
-    h('li', null, item({ mark: '↺', label: state.history.length > 0 ? `History (${state.history.length})` : 'History', selected: selected.kind === 'history', onclick: () => select({ kind: 'history' }) })),
-    // The global variables saved by single calls, with a tinyprobe that has them.
-    !state.info.globals ? null : h('li', null, item({ mark: '◆', label: Object.keys(state.globals).length > 0 ? `Global variables (${Object.keys(state.globals).length})` : 'Global variables', selected: selected.kind === 'globals', onclick: () => select({ kind: 'globals' }) })))));
+
+  // Endpoint first (M8-2): a filter, then the collections (API files) and their endpoints, then the workflows.
+  groups.push(h('input', {
+    type: 'search', id: 'sidebar-filter', class: 'input sidebar-filter', placeholder: 'Filter endpoints', 'aria-label': 'Filter endpoints',
+    value: state.filter, autocomplete: 'off', spellcheck: 'false',
+    oninput: event => {
+      state.filter = event.target.value;
+      renderSidebar();
+      const again = $('sidebar-filter');
+      again.focus();
+      again.setSelectionRange(again.value.length, again.value.length);
+    }
+  }));
 
   const endpointCount = m.apis.reduce((sum, file) => sum + file.endpoints.length, 0);
-  const apiOpen = isOpen('api', true);
-  const apiGroup = h('div', { class: 'group' }, groupTitle('api', 'API', endpointCount, true));
-  const tree = h('ul', { class: 'tree', hidden: !apiOpen });
+  const tree = h('ul', { class: 'tree', hidden: !filter && !isOpen('api', true) });
   for (const file of m.apis) {
-    // A file is open when it holds what is selected, or when it is the only one.
+    const endpoints = file.endpoints.filter(e => !filter || e.name.toLowerCase().includes(filter) || String(e.path).toLowerCase().includes(filter));
+    if (filter && endpoints.length === 0) continue;
+    // Open when it holds what is selected, or when there are few collections; always while filtering.
     const holds = selected.file === file.path;
-    const fileOpen = isOpen(`file:${file.path}`, holds || m.apis.length === 1);
+    const fileOpen = Boolean(filter) || isOpen(`file:${file.path}`, holds || m.apis.length <= 3);
+    const label = baseName(file.path).replace(/\.ya?ml$/, '');
     tree.append(h('li', null, h('button', {
-      type: 'button', class: 'file', 'aria-expanded': String(fileOpen), title: file.path,
-      onclick: () => toggleOpen(`file:${file.path}`, holds || m.apis.length === 1)
-    }, h('span', { class: 'chevron' }, fileOpen ? '▾' : '▸'), h('span', { class: 'label' }, file.workflow ? `${file.path} (workflow)` : file.path), h('span', { class: 'group-count' }, file.endpoints.length))));
+      type: 'button', class: 'file collection', 'aria-expanded': String(fileOpen), title: file.path,
+      onclick: () => toggleOpen(`file:${file.path}`, holds || m.apis.length <= 3)
+    }, h('span', { class: 'chevron' }, fileOpen ? '▾' : '▸'), h('span', { class: 'label' }, label),
+      h('span', { class: 'collection-path' }, file.workflow ? 'in a workflow' : file.path), h('span', { class: 'group-count' }, file.endpoints.length))));
     if (!fileOpen) continue;
-    for (const endpoint of file.endpoints) {
+    for (const endpoint of endpoints) {
       tree.append(h('li', null, item({
-        verb: endpoint.method,
-        label: endpoint.name,
+        verb: endpoint.method, label: endpoint.name, title: `${endpoint.method} ${endpoint.path}`,
         selected: isSelected('endpoint', file.path, endpoint.name),
         onclick: () => select({ kind: 'endpoint', file: file.path, name: endpoint.name })
       })));
     }
-    if (state.info.editing && !file.workflow) {
+    if (state.info.editing && !file.workflow && !filter) {
       tree.append(h('li', null, item({ mark: '🔑', label: 'Auth sets', selected: isSelected('auth', file.path), onclick: () => select({ kind: 'auth', file: file.path }) })));
     }
   }
-  tree.append(h('li', null, item({ label: '+ New request', className: 'add', selected: selected.kind === 'new', onclick: () => select({ kind: 'new' }) })));
-  apiGroup.append(tree);
-  groups.push(apiGroup);
+  if (filter && tree.children.length === 0) tree.append(h('li', { class: 'tree-empty' }, `No endpoint matches “${state.filter.trim()}”.`));
+  // No endpoint yet: the way in stays in sight, so it is clear where to start.
+  if (!filter && endpointCount === 0) {
+    tree.append(h('li', null, item({ mark: '★', label: 'Start here: build it with AI', className: 'start-here', selected: selected.kind === 'start' || (selected.kind === 'home' && m.workflows.length === 0), onclick: () => select({ kind: 'start' }) })));
+  }
+  if (!filter) tree.append(h('li', null, item({ label: '+ New endpoint', className: 'add', selected: selected.kind === 'new', onclick: () => select({ kind: 'new' }) })));
+  groups.push(h('div', { class: 'group' }, filter ? h('div', { class: 'group-title' }, h('span', null, 'Collections')) : groupTitle('api', 'Collections', endpointCount, true), tree));
 
-  if (m.workflows.length > 0 || state.info.editing) {
+  if (!filter && (m.workflows.length > 0 || state.info.editing)) {
     const list = h('ul', { class: 'tree' });
+    if (m.workflows.length > 0) list.append(h('li', null, item({ mark: '⌂', label: 'All workflows', title: 'Every workflow with its last run', selected: selected.kind === 'home', onclick: () => select({ kind: 'home' }) })));
     for (const workflow of m.workflows) {
       const outcome = state.outcomes.get(workflow.path);
       list.append(h('li', null, item({
@@ -136,7 +150,7 @@ export function renderSidebar() {
     groups.push(h('div', { class: 'group' }, groupTitle('workflows', 'Workflows', m.workflows.length, true), list));
   }
 
-  if (m.sequences.length > 0) {
+  if (!filter && m.sequences.length > 0) {
     const list = h('ul', { class: 'tree' });
     for (const sequence of m.sequences) {
       list.append(h('li', null, item({
@@ -145,8 +159,8 @@ export function renderSidebar() {
         onclick: () => select({ kind: 'sequence', file: sequence.path })
       })));
     }
-    list.hidden = !isOpen('sequences', true);
-    groups.push(h('div', { class: 'group' }, groupTitle('sequences', 'Sequences', m.sequences.length, true), list));
+    list.hidden = !isOpen('sequences', false);
+    groups.push(h('div', { class: 'group' }, groupTitle('sequences', 'Sequences', m.sequences.length, false), list));
   }
 
   if (m.invalid.length > 0) {
@@ -157,11 +171,11 @@ export function renderSidebar() {
     groups.push(h('div', { class: 'group' }, h('div', { class: 'group-title' }, h('span', null, 'Not valid')), list));
   }
 
-  if (state.environment) {
-    groups.push(h('div', { class: 'variables' },
-      h('div', null, `Variables of ${baseName(state.environment)}`),
-      state.variables.length > 0 ? h('ul', null, state.variables.map(name => h('li', null, name))) : h('div', null, 'None')));
-  }
+  // What is not a file of the folder: the requests sent from here, and the global variables they saved.
+  const globals = Object.keys(state.globals).length;
+  groups.push(h('div', { class: 'group' }, h('ul', { class: 'tree' },
+    h('li', null, item({ mark: '↺', label: state.history.length > 0 ? `History (${state.history.length})` : 'History', selected: selected.kind === 'history', onclick: () => select({ kind: 'history' }) })),
+    !state.info.globals ? null : h('li', null, item({ mark: '◆', label: globals > 0 ? `Global variables (${globals})` : 'Global variables', selected: selected.kind === 'globals', onclick: () => select({ kind: 'globals' }) })))));
   sidebar.replaceChildren(...groups);
 }
 
@@ -251,6 +265,8 @@ export function renderView() {
     s.kind === 'new-workflow' ? newWorkflowView() :
     s.kind === 'history' ? historyView() :
     s.kind === 'globals' ? globalsView() :
+    // A folder without tinyprobe files opens on the way in: let the AI create the project.
+    s.kind === 'start' || isEmptyFolder() ? aiStartView() :
     homeView();
   view.replaceChildren(content ?? homeView());
   showOwnResults();

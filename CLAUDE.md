@@ -1,7 +1,7 @@
 # tinyprobe-app
 
 The visual app of tinyprobe: a small launcher that serves a page on `127.0.0.1` and runs the `tinyprobe` binary. For people who use neither the terminal nor VS Code. GitHub: `kikutano/tinyprobe-app`.
-The CLI lives in `../tinyprobe` (its `ROADMAP.md` is the plan for every repository; M5 is this app), the VS Code extension in `../tinyprobe-vscode`.
+The CLI lives in `../tinyprobe` (its `ROADMAP.md` is the plan for every repository; since 2026-12-12 it follows `docs/vision.md` there, and M8 rebuilds this app endpoint-first, stage by stage on tinyprobe-playground), the VS Code extension in `../tinyprobe-vscode`.
 
 ## Commands
 

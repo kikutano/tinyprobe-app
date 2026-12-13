@@ -1,11 +1,13 @@
-// An endpoint: its form, sent with tinyprobe call.
-import { api, baseName, envFile, h, nodes, recall, remember, showMessage, state, withPlaceholders } from '../base.js';
+// An endpoint, as Postman and Bruno show one (M8-2): the request (method, URL, ▶ Send), its values, headers, body
+// and auth in tabs, and its last response under it. Sent with tinyprobe call.
+import { baseName, envFile, h, nodes, recall, remember, responseView, showMessage, state, withPlaceholders } from '../base.js';
 import { select } from '../render.js';
-import { callEndpoint } from '../runs.js';
-import { describeAuthSet, endpointGlobals, savers, whereFrom, writtenFile } from '../globals.js';
+import { responseKey, sendEndpoint } from '../runs.js';
+import { describeAuthSet, endpointGlobals, saveFromResponse, savers, whereFrom, writtenFile } from '../globals.js';
 import { deleteBlock } from './editor.js';
 
-// --- An endpoint -----------------------------------------------------------------------------------------
+// The tab open on each endpoint, while the page is open.
+const openTabs = new Map();
 
 export function endpointView({ file, name }) {
   const api = state.model.apis.find(a => a.path === file);
@@ -50,8 +52,53 @@ export function endpointView({ file, name }) {
   // The values are kept as they are typed, not only when sent: the view is drawn again when the window comes back
   // to the front (the folder may have changed) or when another endpoint is opened and this one again.
   const typed = () => Object.fromEntries([...inputs].filter(([, { input }]) => input.value !== '').map(([argument, { input }]) => [argument, input.value]));
-  const send = h('button', { type: 'submit', class: 'button primary' }, '▶ Send');
-  const form = h('form', { oninput: () => remember(key, typed()), onsubmit: event => {
+
+  const paramsPanel = h('div', { class: 'tab-pane' },
+    params.length + queryNames.length + free.length > 0
+      ? h('div', { class: 'form' },
+        params.flatMap(p => field(p.name, { required: p.required, fallback: p.default === null || p.default === undefined ? null : JSON.stringify(p.default) })),
+        free.flatMap(n => field(n, { hint: state.environment ? `not in ${baseName(state.environment)}: fill it in` : 'no environment picked: fill it in, or pick one at the top' })),
+        queryNames.flatMap(n => field(n, { hint: 'query parameter, sent only when filled in' })))
+      : h('p', { class: 'aside' }, 'This endpoint takes no values: send it as it is.'),
+    // Open when one of its values was typed, so a value drawn again is not hidden.
+    others.length > 0 ? h('details', { class: 'more', open: others.some(n => saved[n] !== undefined && saved[n] !== '') },
+      h('summary', null, `From ${baseName(state.environment)}: ${others.join(', ')} (fill in to override)`),
+      h('div', { class: 'form' }, others.flatMap(n => field(n, { current: state.variableValues.get(n), source: baseName(state.environment) })))) : null,
+    globalArgs.length > 0 ? h('details', { class: 'more', open: globalArgs.some(n => saved[n] !== undefined && saved[n] !== '') },
+      h('summary', null, `Global variables: ${globalArgs.join(', ')} (fill in to override)`),
+      h('div', { class: 'form' }, globalArgs.flatMap(n => field(n, { current: state.globals[n]?.value, source: 'global' })))) : null,
+    params.length + queryNames.length + free.length > 0 ? h('p', { class: 'aside' }, 'Values are read like YAML: 42 is a number, true a boolean, "42" a string.') : null);
+
+  const headersPanel = h('div', { class: 'tab-pane' }, (endpoint.headers ?? []).length > 0
+    ? h('table', { class: 'value-table' }, endpoint.headers.map(header => h('tr', null, h('th', null, header.name), h('td', null, withPlaceholders(header.value)))))
+    : h('p', { class: 'aside' }, endpoint.basic_auth || endpoint.oauth2 ? 'No headers but the Authorization of the auth set (see Auth).' : 'No headers.'));
+
+  const bodyPanel = h('div', { class: 'tab-pane' }, bodyOf(endpoint));
+
+  const authTab = h('button', { type: 'button', class: 'tab' }, 'Auth');
+  const authPanel = h('div', { class: 'tab-pane' }, h('p', { class: 'aside' }, 'No auth set: the request is sent without credentials.'));
+  fillAuth(file, endpoint, authTab, authPanel);
+
+  const tabs = [['params', h('button', { type: 'button', class: 'tab' }, 'Params'), paramsPanel], ['headers', h('button', { type: 'button', class: 'tab' }, (endpoint.headers ?? []).length > 0 ? `Headers · ${endpoint.headers.length}` : 'Headers'), headersPanel],
+    ['body', h('button', { type: 'button', class: 'tab' }, 'Body'), bodyPanel], ['auth', authTab, authPanel]];
+  const show = id => {
+    openTabs.set(responseKey(file, name), id);
+    for (const [tabId, tab, pane] of tabs) {
+      tab.classList.toggle('selected', tabId === id);
+      tab.setAttribute('aria-pressed', String(tabId === id));
+      pane.hidden = tabId !== id;
+    }
+  };
+  for (const [tabId, tab] of tabs) tab.addEventListener('click', () => show(tabId));
+  show(openTabs.get(responseKey(file, name)) ?? 'params');
+
+  // Where the request goes, the placeholders resolved as tinyprobe would: what was typed, a global variable, the
+  // environment, a param's default. Drawn again as values are typed.
+  const resolved = h('div', { class: 'resolved' });
+  const drawResolved = () => resolved.replaceChildren(...resolvedLine(endpoint, typed()));
+  drawResolved();
+
+  const form = h('form', { class: 'endpoint-form', oninput: () => { remember(key, typed()); drawResolved(); }, onsubmit: event => {
     event.preventDefault();
     const values = typed();
     const missing = [];
@@ -64,65 +111,114 @@ export function endpointView({ file, name }) {
     }
     remember(key, values);
     if (missing.length > 0) {
+      show('params');
       showMessage(`Fill in ${missing.join(', ')}: ${missing.length === 1 ? 'it is' : 'they are'} required.`);
       inputs.get(missing[0]).input.focus();
       return;
     }
-    callEndpoint(file, endpoint, values);
+    sendEndpoint(file, endpoint, values);
   } },
-    params.length + queryNames.length + free.length > 0
-      ? h('div', { class: 'form' },
-        params.flatMap(p => field(p.name, { required: p.required, fallback: p.default === null || p.default === undefined ? null : JSON.stringify(p.default) })),
-        free.flatMap(n => field(n, { hint: state.environment ? `not in ${baseName(state.environment)}: fill it in` : 'no environment picked: fill it in, or pick one at the top' })),
-        queryNames.flatMap(n => field(n, { hint: 'query parameter, sent only when filled in' })))
-      : h('p', { class: 'aside' }, 'Nothing to fill in: send it as it is.'),
-    // Open when one of its values was typed, so a value drawn again is not hidden.
-    others.length > 0 ? h('details', { class: 'more', open: others.some(n => saved[n] !== undefined && saved[n] !== '') },
-      h('summary', null, `From ${baseName(state.environment)}: ${others.join(', ')} (fill in to override)`),
-      h('div', { class: 'form' }, others.flatMap(n => field(n, { current: state.variableValues.get(n), source: baseName(state.environment) })))) : null,
-    globalArgs.length > 0 ? h('details', { class: 'more', open: globalArgs.some(n => saved[n] !== undefined && saved[n] !== '') },
-      h('summary', null, `Global variables: ${globalArgs.join(', ')} (fill in to override)`),
-      h('div', { class: 'form' }, globalArgs.flatMap(n => field(n, { current: state.globals[n]?.value, source: 'global' })))) : null,
-    h('div', { class: 'actions' }, send,
-      h('span', { class: 'aside' }, 'Values are read like YAML: 42 is a number, true a boolean, "42" a string.')));
+    h('div', { class: 'request-bar' },
+      h('div', { class: 'request-url' }, h('span', { class: `verb verb-${endpoint.method}` }, endpoint.method), h('span', { class: 'mono' }, withPlaceholders(`${endpoint.base_url ?? ''}${endpoint.path}`))),
+      h('button', { type: 'submit', class: 'button primary send' }, '▶ Send')),
+    resolved,
+    endpointGlobals(file, endpoint, globalArgs, sendFromElsewhere),
+    h('div', { class: 'tabs', role: 'group', 'aria-label': 'Request' }, tabs.map(([, tab]) => tab)),
+    tabs.map(([, , pane]) => pane));
 
-  return h('div', null,
-    h('div', { class: 'title-row' }, h('span', { class: `verb verb-${endpoint.method}` }, endpoint.method), h('h1', null, endpoint.name),
+  // The last response of this endpoint, kept while the page is open.
+  const last = state.responses.get(responseKey(file, name));
+  const summary = last?.problem ? { kind: 'error', message: last.problem } : responseView.summarize(last?.events ?? []);
+  const response = h('section', { 'aria-label': 'Response' });
+  responseView.render(response, summary, {
+    sending: Boolean(last?.sending),
+    onSendAgain: () => form.requestSubmit(),
+    hints: hintsFor(endpoint, saved),
+    copy: text => navigator.clipboard?.writeText(text).then(() => showMessage('The body is copied.', 'info'), () => showMessage('The browser did not let the page copy it.'))
+  });
+  const save = summary.kind === 'response' && summary.status >= 200 && summary.status < 300 && summary.body ? saveFromResponse(file, endpoint, summary.body) : null;
+
+  return h('div', { class: 'endpoint' },
+    h('div', { class: 'title-row' }, h('h1', null, endpoint.name), h('span', { class: 'where-inline' }, file),
       state.info.editing ? h('span', { class: 'spacer' }) : null,
       state.info.editing ? h('div', { class: 'title-actions' },
         h('button', { type: 'button', class: 'button small', onclick: () => select({ kind: 'edit-endpoint', file, name }) }, 'Edit'),
         h('button', { type: 'button', class: 'button small', onclick: () => select({ kind: 'yaml', file, block: { kind: 'endpoint', name }, back: { kind: 'endpoint', file, name } }) }, 'YAML'),
         h('button', { type: 'button', class: 'button small', onclick: () => deleteBlock(file, 'endpoint', name, `the endpoint ${name}`, () => select({ kind: 'home' })) }, 'Delete')) : null),
-    h('div', { class: 'where' }, `${file}:${endpoint.location?.line ?? ''}`),
-    h('div', { class: 'path' }, withPlaceholders(`${endpoint.base_url ?? ''}${endpoint.path}`)),
-    authLine(file, endpoint),
-    endpointGlobals(file, endpoint, globalArgs, sendFromElsewhere),
-    form);
+    form, response, save);
 }
 
-/**
- * Under the path: the auth set of the endpoint, what it sends and where its ${…} come from ("Auth: bearer · sends
- * Authorization: Bearer ${token} · token: global variable, saved by login"). The name alone says nothing of what a
- * set holds. Filled in once the file as written is read; nothing for an endpoint without an auth set.
- */
-function authLine(file, endpoint) {
-  if (!state.info.editing) return null;
-  const node = h('div', { class: 'auth-line', hidden: true });
+/** The URL with its placeholders resolved, and where each value comes from: "Sends http://… · baseUrl from env.yaml". */
+function resolvedLine(endpoint, typed) {
+  const sources = [];
+  const missing = [];
+  const fill = text => String(text ?? '').replace(/\$\{([^}]+)\}/g, (whole, name) => {
+    if (name.startsWith('$')) return whole;
+    const param = endpoint.params.find(p => p.name === name);
+    let value;
+    let from;
+    if (typed[name] !== undefined) [value, from] = [typed[name], 'typed'];
+    else if (state.info.globals && state.globals[name]) [value, from] = [state.globals[name].value, 'global variable'];
+    else if (state.variableValues.has(name)) [value, from] = [state.variableValues.get(name), `from ${baseName(state.environment)}`];
+    else if (param && param.default !== null && param.default !== undefined) [value, from] = [param.default, 'default'];
+    if (value === undefined) {
+      missing.push(name);
+      return whole;
+    }
+    if (!sources.some(s => s.name === name)) sources.push({ name, from });
+    return typeof value === 'string' ? value : JSON.stringify(value);
+  });
+  const base = fill(endpoint.base_url);
+  const path = fill(endpoint.path);
+  const url = base.endsWith('/') && path.startsWith('/') ? base + path.slice(1) : base + path;
+  return nodes('Sends ', h('span', { class: 'mono' }, url),
+    sources.filter(s => s.from !== 'typed').flatMap(s => [' · ', h('span', { class: 'mono placeholder' }, s.name), ` ${s.from}`]),
+    missing.length > 0 ? ` · ${missing.join(', ')} still to fill in` : null);
+}
+
+/** The body as written in the API file, its placeholders colored; form and multipart fields one per line. */
+function bodyOf(endpoint) {
+  if (endpoint.body !== null && endpoint.body !== undefined) {
+    const text = typeof endpoint.body === 'string' ? endpoint.body : JSON.stringify(endpoint.body, null, 2);
+    return h('pre', { class: 'code-block' }, withPlaceholders(text));
+  }
+  const fields = endpoint.form ?? endpoint.multipart;
+  if (fields?.length) {
+    return h('table', { class: 'value-table' }, fields.map(f => h('tr', null, h('th', null, f.name), h('td', null, f.file ? ['file ', withPlaceholders(f.file)] : withPlaceholders(f.value ?? '')))));
+  }
+  return h('p', { class: 'aside' }, 'No body.');
+}
+
+/** The Auth tab: the auth set of the endpoint, what it sends and where its values come from. */
+function fillAuth(file, endpoint, tab, pane) {
+  if (!state.info.editing) return;
   writtenFile(file).then(source => {
     const written = source.inspect?.source;
     const local = endpoint.import_name ? endpoint.name.slice(endpoint.import_name.length + 1) : endpoint.name;
     const sets = [written?.endpoints?.[local]?.auth ?? []].flat().filter(Boolean);
+    tab.textContent = `Auth · ${sets.length > 0 ? sets.join(', ') : 'none'}`;
     if (sets.length === 0) return;
     const sends = sets.map(set => describeAuthSet(written?.auth?.[set])).filter(Boolean).join(', ');
     const names = [...new Set([...sends.matchAll(/\$\{([^}$]+)\}/g)].map(m => m[1]))];
-    // replaceChildren takes nodes one by one: nodes() flattens the list and drops the empty ones.
-    node.replaceChildren(...nodes(
-      h('span', { class: 'auth-label' }, 'Auth'), h('strong', null, sets.join(', ')),
-      sends ? [' · sends ', ...withPlaceholders(sends)] : null,
-      names.length > 0 ? h('div', { class: 'auth-origins' }, names.map(whereFrom).join(' · ')) : null));
-    node.hidden = false;
+    pane.replaceChildren(...nodes(
+      h('div', null, 'Auth set ', h('strong', null, sets.join(', ')), sends ? [' · sends ', ...withPlaceholders(sends)] : null),
+      names.length > 0 ? h('div', { class: 'aside' }, names.map(whereFrom).join(' · ')) : null));
   }).catch(() => {});
-  return node;
+}
+
+/** What to check when no response came: the backend, and where the base URL points (the value typed, if any). */
+function hintsFor(endpoint, typed) {
+  const hints = ['Is the backend running? Start it, then send again.'];
+  const variable = /^\$\{([^}]+)\}/.exec(endpoint.base_url ?? '')?.[1];
+  if (variable && typed[variable] !== undefined && typed[variable] !== '') {
+    hints.push(h('span', null, h('span', { class: 'mono placeholder' }, variable), ' is ', h('span', { class: 'mono' }, typed[variable]),
+      ', typed in Params: is that where the backend listens?'));
+  } else if (variable && state.variableValues.has(variable)) {
+    hints.push(h('span', null, h('span', { class: 'mono placeholder' }, variable), ' is ', h('span', { class: 'mono' }, state.variableValues.get(variable)),
+      ` in ${baseName(state.environment)}: is that where the backend listens? `,
+      h('button', { type: 'button', class: 'link', onclick: () => select({ kind: 'environment' }) }, 'Edit the environment')));
+  }
+  return hints;
 }
 
 /**
@@ -137,5 +233,5 @@ function sendFromElsewhere(file, endpoint) {
     showMessage(`Fill in ${missing.map(p => p.name).join(', ')} and send ${endpoint.name}: it saves the global variables.`, 'info');
     return;
   }
-  callEndpoint(file, endpoint, saved);
+  sendEndpoint(file, endpoint, saved);
 }

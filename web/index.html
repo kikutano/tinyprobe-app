@@ -10,6 +10,7 @@
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="stylesheet" href="/shared/run-view.css">
   <link rel="stylesheet" href="/shared/flow.css">
+  <link rel="stylesheet" href="/shared/response-view.css">
   <link rel="stylesheet" href="/app.css">
 </head>
 <body>
@@ -23,6 +24,7 @@
       <span>Environment</span>
       <select id="env"></select>
     </label>
+    <button type="button" id="env-edit" class="icon-button" title="See and edit the environment" aria-label="Edit the environment" hidden>✎</button>
     <button type="button" id="env-add" class="icon-button" title="New environment" aria-label="New environment" hidden>+</button>
     <span class="spacer"></span>
     <button type="button" id="refresh" class="icon-button" title="Read the folder again" aria-label="Read the folder again" hidden>↻</button>
@@ -68,6 +70,7 @@
   <script src="/lib/core.js"></script>
   <script src="/lib/editor.js"></script>
   <script src="/shared/run-view.js"></script>
+  <script src="/shared/response-view.js"></script>
   <script src="/shared/environment-file.js"></script>
   <script src="/shared/history.js"></script>
   <script src="/shared/flow.js"></script>

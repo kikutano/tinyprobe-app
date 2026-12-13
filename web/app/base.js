@@ -3,6 +3,7 @@ import { model } from './start.js';
 
 export const core = globalThis.tinyprobeCore;
 export const runView = globalThis.tinyprobeRunView;
+export const responseView = globalThis.tinyprobeResponseView;
 export const envFile = globalThis.tinyprobeEnvironmentFile;
 export const requestHistory = globalThis.tinyprobeHistory;
 export const flows = globalThis.tinyprobeFlow;
@@ -23,6 +24,10 @@ export const state = {
   // The values of the environment's variables, by name, to show them in the fields that override them.
   variableValues: new Map(),
   history: [],
+  // The last response of each endpoint, by `root:file:name`, while the page is open: { sending, events, problem }.
+  responses: new Map(),
+  // Text typed in the sidebar's filter.
+  filter: '',
   // The global variables of the folder (globals.local.json, tinyprobe spec 0023), { name: { value, from, at } }.
   globals: {},
   // The events of the last run of each workflow, to light its diagram up again; the diagram on screen.
@@ -103,6 +108,11 @@ export function recall(key, fallback) {
 
 export const slash = path => String(path ?? '').replace(/\\/g, '/');
 export const baseName = path => slash(path).split('/').filter(Boolean).pop() ?? path;
+/** The project a folder belongs to: for the tinyprobe/ folder that `tinyprobe init` writes, the folder around it. */
+export const projectName = path => {
+  const parts = slash(path ?? '').split('/').filter(Boolean);
+  return parts.length > 1 && parts.at(-1) === 'tinyprobe' ? parts.at(-2) : parts.at(-1) ?? '';
+};
 
 export class RestartError extends Error {}
 

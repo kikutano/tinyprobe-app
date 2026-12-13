@@ -93,6 +93,37 @@ export async function callEndpoint(file, endpoint, values) {
   }
 }
 
+/** The key of an endpoint's last response in `state.responses`. */
+export const responseKey = (file, name) => `${state.root}:${file}:${name}`;
+
+/**
+ * ▶ Send on an endpoint (M8-2): the response goes into the endpoint's own panel, kept in `state.responses` while
+ * the page is open, instead of a panel under the view. The history and the global variables follow as for a call.
+ */
+export async function sendEndpoint(file, endpoint, values) {
+  const key = responseKey(file, endpoint.name);
+  const entry = { sending: true, events: [], problem: null };
+  state.responses.set(key, entry);
+  renderView();
+  const root = state.root;
+  const environment = state.environment;
+  try {
+    const exit = await stream('/api/call', {
+      root, file, endpoint: endpoint.name, env: environment,
+      with: Object.entries(values).map(([name, value]) => ({ name, value }))
+    }, event => entry.events.push(event));
+    if (exit && exit.code !== 0 && entry.events.length === 0) entry.problem = exit.stderr?.trim() || `tinyprobe stopped with exit code ${exit.code}.`;
+  } catch (e) {
+    if (e instanceof RestartError) return;
+    entry.problem = e.message;
+  }
+  entry.sending = false;
+  await record(root, { file, endpoint: endpoint.name, args: Object.entries(values), environment, events: entry.events, time: Date.now() });
+  if (root !== state.root) return;
+  await afterCall(endpoint.name, entry.events);
+  renderView();
+}
+
 /** A call that sent a request goes into the folder's history; one stopped by invalid arguments does not. */
 export async function record(root, call) {
   const entry = requestHistory.historyEntry(call);

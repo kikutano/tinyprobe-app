@@ -1,0 +1,30 @@
+/* The response view, shared by tinyprobe-app and the VS Code extension. It uses the host's tokens: --fg, --bg, --muted,
+   --border, --hover, --code-bg, --passed, --failed, --running, --info, --mono, --panel (falls back to --bg). */
+
+.response { display: flex; flex-direction: column; min-height: 220px; border: 1px solid var(--border); border-radius: 10px; background: var(--panel, var(--bg)); overflow: hidden; }
+.response-empty { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; padding: 24px; color: var(--muted); text-align: center; }
+.response-empty strong { color: var(--fg); font-size: 1.05em; }
+.response-head { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 10px 14px; border-bottom: 1px solid var(--border); }
+.response-status { padding: 2px 9px; border-radius: 5px; font-weight: 700; font-size: 0.9em; color: #fff; }
+.response-status-ok { background: var(--passed); }
+.response-status-redirect { background: var(--info); }
+.response-status-client { background: var(--running); }
+.response-status-server { background: var(--failed); }
+.response-status-none { background: transparent; color: var(--failed); border: 1px solid var(--failed); }
+.response-muted { color: var(--muted); }
+.response-spacer { flex: 1; }
+.response-tabs { display: flex; gap: 2px; }
+.response-tab { padding: 4px 12px; border: 0; border-bottom: 2px solid transparent; background: transparent; color: var(--muted); font: inherit; cursor: pointer; }
+.response-tab.selected { border-bottom-color: var(--running); color: var(--fg); font-weight: 600; }
+.response-body { flex: 1; margin: 0; padding: 14px; background: var(--code-bg); font-family: var(--mono); font-size: 0.9em; line-height: 1.55; overflow: auto; max-height: 60vh; white-space: pre-wrap; overflow-wrap: anywhere; }
+.json-key { color: var(--running); }
+.json-string { color: var(--passed); }
+.json-number { color: var(--info); }
+.json-literal { color: var(--failed); }
+.response-headers { border-collapse: collapse; margin: 0; font-family: var(--mono); font-size: 0.9em; }
+.response-headers th, .response-headers td { text-align: left; vertical-align: top; padding: 6px 14px; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
+.response-headers th { color: var(--muted); font-weight: 500; white-space: nowrap; }
+.response-problem { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; padding: 18px; }
+.response-message { font-family: var(--mono); font-size: 0.92em; color: var(--failed); overflow-wrap: anywhere; }
+.response-hints { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 4px; line-height: 1.5; }
+.response-note { padding: 8px 14px; font-size: 0.85em; }

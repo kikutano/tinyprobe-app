@@ -3,7 +3,7 @@
 // shared with the VS Code extension. Every value from files and runs is set with textContent, never as HTML.
 import { $, remember, state } from './base.js';
 import { openFolderDialog, openSettings } from './dialogs.js';
-import { renderSidebar, renderView, setNav } from './render.js';
+import { renderSidebar, renderView, select, setNav } from './render.js';
 import { boot, loadListing, loadVariables } from './start.js';
 import { openNewEnvironment } from './views/environment.js';
 
@@ -16,6 +16,7 @@ $('folder-button').addEventListener('click', () => openFolderDialog());
 $('settings-button').addEventListener('click', openSettings);
 $('update-badge').addEventListener('click', openSettings);
 $('env-add').addEventListener('click', () => openNewEnvironment());
+$('env-edit').addEventListener('click', () => select({ kind: 'environment' }));
 $('refresh').addEventListener('click', () => loadListing());
 $('env').addEventListener('change', async event => {
   state.environment = event.target.value || null;

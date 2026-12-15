@@ -14,8 +14,10 @@
 .badge-running { background: var(--running); }
 .badge-info { background: var(--info); }
 
+.run-view { container-type: inline-size; }
 .layout { display: grid; grid-template-columns: minmax(200px, 32%) 1fr; gap: 16px; align-items: start; }
-@media (max-width: 640px) { .layout { grid-template-columns: 1fr; } }
+/* Narrow (a window beside the code, a phone): the steps above the selected one, not squeezed next to it. */
+@container (max-width: 720px) { .layout { grid-template-columns: 1fr; } }
 
 .steps { list-style: none; margin: 0; padding: 0; border: 1px solid var(--border); border-radius: 4px; }
 .step { display: flex; gap: 8px; align-items: center; padding: 5px 8px; border-bottom: 1px solid var(--border); cursor: default; }
@@ -25,7 +27,8 @@
 .step.selected { background: var(--selected); color: var(--selected-fg); }
 .step:focus-visible { outline: 1px solid var(--focus, var(--info)); outline-offset: -1px; }
 .step-item { padding-left: 26px; font-size: 0.95em; }
-.step-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* A long name wraps on two lines instead of being cut to its first words. */
+.step-name { flex: 1; min-width: 0; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; }
 .step-passed .icon { color: var(--passed); }
 .step-failed .icon, .step-failed .step-name { color: var(--failed); }
 .step-running .icon { color: var(--running); }
@@ -51,13 +54,18 @@
 .facts { margin-top: 4px; color: var(--muted); }
 .failure { margin-top: 10px; color: var(--failed); font-weight: 600; }
 
-.checks { list-style: none; margin: 10px 0 0; padding: 0; font-family: var(--mono); }
-.checks li { display: flex; gap: 8px; padding: 2px 0; flex-wrap: wrap; }
-.check-passed .icon { color: var(--passed); }
-.check-failed { color: var(--failed); }
-.actual { color: var(--muted); }
+/* One box per check, a thin frame around each: the text wrapping on the left, the verdict on the right. */
+.checks { list-style: none; margin: 12px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; font-family: var(--mono); font-size: 0.92em; }
+.check { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; align-items: start; padding: 6px 10px; border: 1px solid var(--border); border-radius: 5px; }
+.check-verdict { padding: 0 7px; border: 1px solid currentColor; border-radius: 4px; font-size: 0.85em; font-weight: 600; line-height: 1.6; white-space: nowrap; }
+.check-text { min-width: 0; overflow-wrap: anywhere; line-height: 1.45; }
+.check-subject { font-weight: 600; }
+.check-passed .check-verdict { color: var(--passed); }
+.check-failed { border-color: var(--failed); }
+.check-failed .check-verdict, .check-failed .check-what { color: var(--failed); }
+.actual { margin-top: 2px; color: var(--muted); }
 
-.exchange { margin-top: 14px; border: 1px solid var(--border); border-radius: 4px; padding: 6px 10px; }
+.exchange { margin-top: 10px; border: 1px solid var(--border); border-radius: 5px; padding: 6px 10px; }
 .exchange summary { cursor: pointer; font-weight: 600; font-family: var(--mono); overflow-wrap: anywhere; }
 
 .pairs { border-collapse: collapse; margin-top: 6px; font-family: var(--mono); font-size: 0.95em; width: 100%; }

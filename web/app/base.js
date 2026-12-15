@@ -108,6 +108,11 @@ export function recall(key, fallback) {
 
 export const slash = path => String(path ?? '').replace(/\\/g, '/');
 export const baseName = path => slash(path).split('/').filter(Boolean).pop() ?? path;
+/** The folder of the project, as written on this computer: around the tinyprobe/ folder that `tinyprobe init` writes. */
+export const projectPath = path => {
+  const text = String(path ?? '').replace(/[\\/]+$/, '');
+  return (/[\\/]tinyprobe$/.test(text) && text.slice(0, -'/tinyprobe'.length)) || text;
+};
 /** The project a folder belongs to: for the tinyprobe/ folder that `tinyprobe init` writes, the folder around it. */
 export const projectName = path => {
   const parts = slash(path ?? '').split('/').filter(Boolean);

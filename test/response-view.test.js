@@ -33,3 +33,17 @@ test('status colors, times and sizes as people read them', () => {
   assert.deepEqual([0.4, 18.4, 1534].map(view.formatDuration), ['400 µs', '18 ms', '1.53 s']);
   assert.deepEqual([512, 1100, 2500000].map(view.formatBytes), ['512 B', '1.1 KB', '2.5 MB']);
 });
+
+test('what an error says: the title, the detail and the errors by field, before its body', () => {
+  const problem = (status, body) => view.problemOf({ status, body: typeof body === 'string' ? body : JSON.stringify(body) });
+  assert.deepEqual(problem(422, { title: 'One or more validation errors occurred.', status: 422, errors: { price: ['The price is above 0.'], category: 'Unknown.' } }), {
+    title: 'One or more validation errors occurred.', detail: null,
+    errors: [{ field: 'price', messages: ['The price is above 0.'] }, { field: 'category', messages: ['Unknown.'] }]
+  });
+  assert.deepEqual(problem(404, { title: 'Product not found', detail: 'No product has the id 9.' }), { title: 'Product not found', detail: 'No product has the id 9.', errors: [] });
+  // Nothing to say before the body: another shape, a list, a text, or not an error.
+  assert.equal(problem(400, { message: 'no' }), null);
+  assert.equal(problem(400, [1]), null);
+  assert.equal(problem(500, '<h1>Error</h1>'), null);
+  assert.equal(problem(200, { title: 'A book', detail: 'Its plot' }), null);
+});

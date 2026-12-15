@@ -9,8 +9,6 @@ import { newRequestView } from './request.js';
 // Every form reads the file with `inspect --source` (tinyprobe spec 0018), rewrites one block of its text, and
 // saves it through /api/save, where tinyprobe checks it: a change it does not accept leaves the file as it was.
 
-export const EDITING_NEEDED = 'Editing files needs tinyprobe 0.21.0 or newer: update it from Settings, or with tinyprobe update.';
-
 export function blockOf(source, kind, key) {
   return (source.inspect?.blocks ?? []).find(b => b.kind === kind && (kind === 'step' ? b.index === key : b.name === key)) ?? null;
 }

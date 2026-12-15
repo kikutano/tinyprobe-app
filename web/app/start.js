@@ -155,11 +155,14 @@ export function progress(step) {
 export async function loadVariables() {
   state.variables = [];
   state.variableValues = new Map();
+  state.variableJson = new Map();
   if (!state.environment) return;
   const content = await text(`/api/file?${query({ root: state.root, path: state.environment })}`).catch(() => null);
   if (content === null) return;
   state.variables = core.topLevelKeys(content);
-  state.variableValues = new Map(envFile.parse(content).map(v => [v.name, v.value]));
+  const variables = envFile.parse(content);
+  state.variableValues = new Map(variables.map(v => [v.name, v.value]));
+  state.variableJson = new Map(variables.map(v => [v.name, v.kind === 'block' ? null : core.jsonOf(v.raw || 'null')]));
 }
 
 /** The folder as people look at it: API files with their endpoints, workflows, sequences, and invalid files. */

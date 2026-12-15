@@ -1,6 +1,6 @@
 // An endpoint, as Postman and Bruno show one (M8-2): the request (method, URL, ▶ Send), its values, headers, body
 // and auth in tabs, and its last response under it. Sent with tinyprobe call.
-import { baseName, envFile, h, nodes, recall, remember, responseView, showMessage, state, withPlaceholders } from '../base.js';
+import { baseName, core, envFile, h, nodes, recall, remember, responseView, showMessage, state, withPlaceholders } from '../base.js';
 import { select } from '../render.js';
 import { responseKey, sendEndpoint } from '../runs.js';
 import { describeAuthSet, endpointGlobals, saveFromResponse, savers, whereFrom, writtenFile } from '../globals.js';
@@ -16,8 +16,8 @@ export function endpointView({ file, name }) {
 
   const key = `args:${state.root}:${file}:${name}`;
   const saved = recall(key, {});
-  // The values are grouped as Postman and Bruno show them (M8-3): the path's, the query's, then the others, each in
-  // the order of the file (a required one is marked with *, not moved first).
+  // The values are grouped as Postman and Bruno show them (M8-3, M8-4): the path's, the query's, the body's, then the
+  // others, each in the order of the file (a required one is marked with *, not moved first).
   const declared = new Map(endpoint.params.map(p => [p.name, p]));
   // What the environment defines (baseUrl, token) is folded away; what it does not is a value to fill in.
   const fromEnvironment = new Set(state.variables);
@@ -28,7 +28,9 @@ export function endpointView({ file, name }) {
   const pathNames = placeholders(endpoint.path).filter(toFill);
   // A query value comes only from the call or a param's default, never from the environment: all are shown.
   const queryNames = (endpoint.query ?? []).filter(n => n && !pathNames.includes(n));
-  const placed = new Set([...pathNames, ...queryNames]);
+  const bodyNames = placeholders(JSON.stringify(endpoint.body ?? endpoint.form ?? endpoint.multipart ?? null))
+    .filter(n => toFill(n) && !pathNames.includes(n) && !queryNames.includes(n));
+  const placed = new Set([...pathNames, ...queryNames, ...bodyNames]);
   const valueParams = endpoint.params.filter(p => !placed.has(p.name));
   const rest = (endpoint.arguments ?? []).filter(n => !placed.has(n) && !declared.has(n));
   const free = rest.filter(n => !fromEnvironment.has(n) && !isGlobal(n));
@@ -64,21 +66,36 @@ export function endpointView({ file, name }) {
   const section = (title, note, rows) => rows.length === 0 ? null : h('div', { class: 'param-section' },
     h('div', { class: 'param-title' }, h('span', null, title), note ? h('span', { class: 'aside' }, note) : null),
     h('div', { class: 'form' }, rows));
-  const fillable = pathNames.length + queryNames.length + valueParams.length + free.length;
-  // A path without its value cannot be sent: a placeholder of the path is required even when it is not declared.
-  const pathRows = pathNames.flatMap(n => field(n, { required: declared.get(n)?.required ?? fallbackOf(n) === null, fallback: fallbackOf(n) }));
+  const fillable = placed.size + valueParams.length + free.length;
+  // A path or a body without its value cannot be sent: their placeholders are required even when not declared.
+  const neededRow = n => field(n, { required: declared.get(n)?.required ?? true, fallback: fallbackOf(n) });
+  const pathRows = pathNames.flatMap(neededRow);
   const queryRows = queryNames.flatMap(n => field(n, { required: declared.get(n)?.required ?? false, fallback: fallbackOf(n) }));
   const valueRows = [
     ...valueParams.flatMap(p => field(p.name, { required: p.required, fallback: fallbackOf(p.name) })),
     ...free.flatMap(n => field(n, { hint: state.environment ? `not in ${baseName(state.environment)}: fill it in` : 'no environment picked: fill it in, or pick one at the top' }))
   ];
+  const bodyRows = bodyNames.flatMap(neededRow);
+  // The body as tinyprobe will send it, under its values: a number typed as text, or the reverse, is seen before sending.
+  const preview = h('pre', { class: 'code-block', 'aria-label': 'The body as it will be sent' });
+  const hasPreview = bodyRows.length > 0 && endpoint.body !== null && endpoint.body !== undefined;
+  let quotedNames = new Set();
+  const drawPreview = () => hasPreview && preview.replaceChildren(...bodyPreview(endpoint, typed(), quotedNames));
+  if (hasPreview && state.info.editing) {
+    quotedInBody(file, endpoint).then(names => {
+      quotedNames = names;
+      drawPreview();
+    }).catch(() => {});
+  }
   const clear = h('button', { type: 'button', class: 'link', onclick: () => {
     for (const { input } of inputs.values()) input.value = '';
     form.dispatchEvent(new Event('input'));
   } }, 'Clear the values');
   const paramsPanel = h('div', { class: 'tab-pane' },
     fillable > 0
-      ? [section('Path', null, pathRows), section('Query', 'sent only when filled in', queryRows), section(pathRows.length + queryRows.length > 0 ? 'Other values' : 'Values', null, valueRows)]
+      ? [section('Path', null, pathRows), section('Query', 'sent only when filled in', queryRows), section('Body', null, bodyRows),
+        hasPreview ? h('div', { class: 'param-section' }, h('span', { class: 'aside' }, 'The body as it will be sent:'), preview) : null,
+        section(placed.size > 0 ? 'Other values' : 'Values', null, valueRows)]
       : h('p', { class: 'aside' }, 'This endpoint takes no values: send it as it is.'),
     // Open when one of its values was typed, so a value drawn again is not hidden.
     others.length > 0 ? h('details', { class: 'more', open: others.some(n => saved[n] !== undefined && saved[n] !== '') },
@@ -124,12 +141,17 @@ export function endpointView({ file, name }) {
   const resolved = h('div', { class: 'resolved' });
   const drawResolved = () => resolved.replaceChildren(...resolvedLine(endpoint, typed()));
   drawResolved();
+  drawPreview();
   countValues();
 
-  const form = h('form', { class: 'endpoint-form', oninput: () => { remember(key, typed()); drawResolved(); countValues(); }, onsubmit: event => {
+  // What is missing, next to Send: at the end of the page, under the response, it would not be seen.
+  const needs = h('div', { class: 'notice', role: 'status', hidden: true });
+
+  const form = h('form', { class: 'endpoint-form', oninput: () => { remember(key, typed()); drawResolved(); drawPreview(); countValues(); needs.hidden = true; }, onsubmit: event => {
     event.preventDefault();
     const values = typed();
     const missing = [];
+    needs.hidden = true;
     for (const [argument, { input, required }] of inputs) {
       input.classList.remove('invalid');
       if (input.value === '' && required) {
@@ -140,7 +162,8 @@ export function endpointView({ file, name }) {
     remember(key, values);
     if (missing.length > 0) {
       show('params');
-      showMessage(`Fill in ${missing.join(', ')}: ${missing.length === 1 ? 'it is' : 'they are'} required.`);
+      needs.textContent = `Fill in ${missing.join(', ')}: ${missing.length === 1 ? 'it is' : 'they are'} required.`;
+      needs.hidden = false;
       inputs.get(missing[0]).input.focus();
       return;
     }
@@ -150,6 +173,7 @@ export function endpointView({ file, name }) {
       h('div', { class: 'request-url' }, h('span', { class: `verb verb-${endpoint.method}` }, endpoint.method), h('span', { class: 'mono' }, withPlaceholders(`${endpoint.base_url ?? ''}${endpoint.path}`))),
       h('button', { type: 'submit', class: 'button primary send' }, '▶ Send')),
     resolved,
+    needs,
     endpointGlobals(file, endpoint, globalArgs, sendFromElsewhere),
     h('div', { class: 'tabs', role: 'group', 'aria-label': 'Request' }, tabs.map(([, tab]) => tab)),
     tabs.map(([, , pane]) => pane));
@@ -176,41 +200,68 @@ export function endpointView({ file, name }) {
     form, response, save);
 }
 
+/**
+ * Where tinyprobe takes the value of a placeholder: what was typed, or the default of a param; for any other name (and
+ * for one inside a value typed, `nested`) a global variable, then the environment. `{ json, text, typed, from }`, or null.
+ */
+const valuesOf = (endpoint, typed) => (name, nested) => {
+  if (!nested && typed[name] !== undefined) return { json: core.jsonOf(typed[name]), text: typed[name], typed: true };
+  const param = nested ? null : endpoint.params.find(p => p.name === name);
+  const of = (value, from) => ({ json: JSON.stringify(value), from });
+  if (param) return (param.default ?? null) === null ? null : of(param.default, 'default');
+  if (state.info.globals && state.globals[name]) return of(state.globals[name].value, 'global variable');
+  if (!state.variableValues.has(name)) return null;
+  return { json: state.variableJson.get(name) ?? null, text: state.variableValues.get(name), from: `from ${baseName(state.environment)}` };
+};
+
 /** The URL with its placeholders resolved, and where each value comes from: "Sends http://… · baseUrl from env.yaml". */
 function resolvedLine(endpoint, typed) {
-  const sources = [];
-  const missing = [];
-  // A value typed may hold placeholders itself (`${admin_email}`): they are resolved once, as tinyprobe does.
-  const fill = (text, typedToo = true) => String(text ?? '').replace(/\$\{([^}]+)\}/g, (whole, name) => {
-    if (name.startsWith('$')) return whole;
-    const param = endpoint.params.find(p => p.name === name);
-    let value;
-    let from;
-    if (typedToo && typed[name] !== undefined) [value, from] = [fill(typed[name], false), 'typed'];
-    else if (state.info.globals && state.globals[name]) [value, from] = [state.globals[name].value, 'global variable'];
-    else if (state.variableValues.has(name)) [value, from] = [state.variableValues.get(name), `from ${baseName(state.environment)}`];
-    else if (param && param.default !== null && param.default !== undefined) [value, from] = [param.default, 'default'];
-    if (value === undefined) {
-      missing.push(name);
-      return whole;
-    }
-    if (!sources.some(s => s.name === name)) sources.push({ name, from });
-    return typeof value === 'string' ? value : JSON.stringify(value);
+  const sources = new Map();
+  const missing = new Set();
+  const valueOf = valuesOf(endpoint, typed);
+  const fill = text => core.fillText(text, (name, nested) => {
+    const value = valueOf(name, nested);
+    if (!value) missing.add(name);
+    else if (value.from) sources.set(name, value.from);
+    return value;
   });
   const base = fill(endpoint.base_url);
   const path = fill(endpoint.path);
   // The query in the order of the file, with what was typed or a param's default; encoded as tinyprobe shows it.
   const query = (endpoint.query ?? []).flatMap(name => {
-    const param = endpoint.params.find(p => p.name === name);
-    const value = typed[name] !== undefined ? fill(typed[name], false) : param?.default ?? undefined;
-    if (value === undefined || value === null) return [];
-    const text = typeof value === 'string' ? value : JSON.stringify(value);
-    return [`${encodeQuery(name)}=${encodeQuery(text)}`];
+    const value = typed[name] !== undefined || endpoint.params.some(p => p.name === name) ? valueOf(name) : null;
+    return value ? [`${encodeQuery(name)}=${encodeQuery(core.fillText(`\${${name}}`, valueOf))}`] : [];
   });
   const url = (base.endsWith('/') && path.startsWith('/') ? base + path.slice(1) : base + path) + (query.length > 0 ? `?${query.join('&')}` : '');
   return nodes('Sends ', h('span', { class: 'mono' }, url),
-    sources.filter(s => s.from !== 'typed').flatMap(s => [' · ', h('span', { class: 'mono placeholder' }, s.name), ` ${s.from}`]),
-    missing.length > 0 ? ` · ${missing.join(', ')} still to fill in` : null);
+    [...sources].flatMap(([name, from]) => [' · ', h('span', { class: 'mono placeholder' }, name), ` ${from}`]),
+    missing.size > 0 ? ` · ${[...missing].join(', ')} still to fill in` : null);
+}
+
+/** The body with the values it will be sent with; secrets as dots. */
+function bodyPreview(endpoint, typed, quoted) {
+  const find = valuesOf(endpoint, typed);
+  const valueOf = (name, nested) => {
+    const value = find(name, nested);
+    return value && envFile.isSecretName(name) ? { json: '"••••••••"' } : value;
+  };
+  if (typeof endpoint.body === 'string') return withPlaceholders(core.fillText(endpoint.body, valueOf));
+  return responseView.jsonNodes(endpoint.body, 0, [], value => {
+    if (typeof value !== 'string' || !value.includes('${')) return null;
+    const { text, kind } = core.bodyText(value, quoted.has(value), valueOf);
+    return [h('span', { class: kind }, text)];
+  });
+}
+
+/**
+ * The lone placeholders written in quotes in the body of the file: `"${price}"` sends a string, `${price}` the value with
+ * its type, and the endpoint as tinyprobe inspects it does not say which. Read in the text, not parsed.
+ */
+async function quotedInBody(file, endpoint) {
+  const source = await writtenFile(file);
+  const block = source.inspect?.blocks?.find(b => b.kind === 'endpoint' && b.name === endpoint.name);
+  const text = block ? source.text.split('\n').slice(block.start.line - 1, block.end.line).join('\n') : '';
+  return new Set([...text.slice(Math.max(0, text.search(/\bbody:/))).matchAll(/(["'])(\$\{[^}]+\})\1/g)].map(m => m[2]));
 }
 
 /** A query name or value as tinyprobe reports it: `&`, `=`, `#` encoded, spaces left readable. */

@@ -285,7 +285,16 @@ code, .mono { font-family: var(--mono); font-size: 0.92em; }
 .panel-head + .panel-body.run-view:last-child > .header .title { display: none; }
 .panel-head + .panel-body.run-view:last-child > .header .meta { margin-top: 0; }
 .panel-body + .panel-body { border-top: 1px dashed var(--border); }
-.suite-summary { padding: 10px 16px; border-top: 1px solid var(--border); color: var(--muted); }
+/* The result of Run all workflows, above the runs: a thin frame, red when one failed, as for a check. */
+.suite-summary { margin: 12px 16px 0; padding: 12px 14px; border: 1px solid var(--border); border-radius: 8px; font-variant-numeric: tabular-nums; }
+.suite-summary.failed { border-color: var(--failed); }
+.suite-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; font-size: 1.08em; }
+.suite-summary .when { color: var(--muted); font-size: 0.92em; }
+.suite-summary ul { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 4px; }
+.suite-summary li { display: grid; grid-template-columns: 1.2em auto minmax(0, 1fr); gap: 8px; align-items: baseline; justify-items: start; }
+.suite-summary li .link { text-align: left; }
+.suite-summary .passed .mark { color: var(--passed); }
+.suite-summary .failed .mark, .suite-summary li.failed .when { color: var(--failed); }
 
 /* --- Start screens and dialogs ------------------------------------------------------------------------- */
 
@@ -517,10 +526,6 @@ label.check { display: block; padding: 2px 0; font-family: var(--mono); font-siz
 /* An endpoint that uses no global variable yet: how to use one. */
 .global-none .hint { margin: 0 0 2px 30px; color: var(--muted); font-size: 0.85em; line-height: 1.5; }
 .global-none .hint .mono { font-family: var(--mono); }
-/* The auth set of an endpoint, under its path: what it sends and where its variables come from. */
-.auth-line { margin: -4px 0 10px; font-size: 0.9em; }
-.auth-line .auth-label { color: var(--muted); margin-right: 6px; text-transform: uppercase; font-size: 0.8em; letter-spacing: 0.04em; }
-.auth-line .auth-origins { color: var(--muted); font-size: 0.92em; margin-top: 2px; }
 
 /* --- Endpoint first (M8-2) ------------------------------------------------------------------------------- */
 .sidebar-filter { width: 100%; box-sizing: border-box; margin: 0 0 10px; }

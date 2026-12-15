@@ -23,6 +23,8 @@ export const state = {
   variables: [],
   // The values of the environment's variables, by name, to show them in the fields that override them.
   variableValues: new Map(),
+  // The same values as JSON text, with their type, to show what a request will send (core.jsonOf).
+  variableJson: new Map(),
   history: [],
   // The last response of each endpoint, by `root:file:name`, while the page is open: { sending, events, problem }.
   responses: new Map(),

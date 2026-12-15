@@ -100,6 +100,59 @@
     return scalar(value);
   }
 
+  /**
+   * A value as tinyprobe reads it from --with or from an environment file (the YAML core schema), as JSON text: `29.90`
+   * stays `29.90`, `"29.9"` and `cheap` are strings. Null for YAML that only tinyprobe reads (`[a, b]`, `a: b`).
+   */
+  function jsonOf(value) {
+    const raw = String(value).trim();
+    if (raw === '') return JSON.stringify(value);
+    if (/^'(?:[^']|'')*'$/.test(raw)) return JSON.stringify(raw.slice(1, -1).replaceAll("''", "'"));
+    if (/^["'[\]{}&*!|>%@`]|^[-?:](\s|$)|:(\s|$)/.test(raw)) {
+      try {
+        return JSON.stringify(JSON.parse(raw));
+      } catch {
+        return null;
+      }
+    }
+    const text = raw.replace(/\s#.*$/s, '').trimEnd();
+    if (/^(~|null|Null|NULL)$/.test(text)) return 'null';
+    if (/^(true|True|TRUE|false|False|FALSE)$/.test(text)) return text.toLowerCase();
+    if (/^[-+]?(\.\d+|\d+(\.\d*)?)([eE][-+]?\d+)?$/.test(text)) return /^-?([1-9]\d*|0(?=\.))(\.\d+)?$/.test(text) ? text : String(Number(text));
+    return JSON.stringify(text);
+  }
+
+  /** The placeholders of a text filled in, as tinyprobe does inside a longer text; one without a value stays. */
+  function fillText(text, valueOf, nested = false) {
+    return String(text ?? '').replace(/\$\{\s*([^}]+?)\s*\}/g, (whole, name) => {
+      const value = name.startsWith('$') ? null : valueOf(name, nested);
+      if (!value) return whole;
+      if (value.json === null) return value.text;
+      const read = JSON.parse(value.json);
+      // A value typed may hold placeholders itself (`${admin_email}`): they are filled in once.
+      if (typeof read === 'string') return value.typed && !nested ? fillText(read, valueOf, true) : read;
+      return read === null ? '' : value.json;
+    });
+  }
+
+  /**
+   * A text of a JSON body as it will be sent: `{ text, kind }`, the kind a class of the response view or `placeholder`
+   * for what is still to fill in. A lone `${price}` takes the value with its type; in quotes in the file (`quoted`), or
+   * inside a longer text, it is a string. `valueOf(name, nested)` gives `{ json, text, typed }`, or null without a value.
+   */
+  function bodyText(text, quoted, valueOf, nested = false) {
+    const name = /^\$\{\s*([^}]+?)\s*\}$/.exec(text)?.[1];
+    if (!name || quoted) {
+      const filled = fillText(text, valueOf, nested);
+      return filled === text ? { text: JSON.stringify(text), kind: 'placeholder' } : { text: JSON.stringify(filled), kind: 'json-string' };
+    }
+    const value = name.startsWith('$') ? null : valueOf(name, nested);
+    if (!value) return { text, kind: 'placeholder' };
+    if (value.json === null) return { text: value.text, kind: 'placeholder' };
+    if (value.typed && !nested && value.json.includes('${')) return bodyText(JSON.parse(value.json), /^["']/.test(value.text.trim()), valueOf, true);
+    return { text: value.json, kind: /^"/.test(value.json) ? 'json-string' : /^[-\d]/.test(value.json) ? 'json-number' : 'json-literal' };
+  }
+
   /** A JSON value as block YAML, at the given indentation. */
   function toYaml(value, indent) {
     const pad = ' '.repeat(indent);
@@ -225,5 +278,5 @@
     return slug === '' ? null : `api/${slug}.yaml`;
   }
 
-  Object.assign(exports, { LineSplitter, topLevelKeys, childKeys, placeholders, checkName, scalar, typed, toYaml, endpointYaml, addEndpoint, newApiFile, apiFileName });
+  Object.assign(exports, { LineSplitter, topLevelKeys, childKeys, placeholders, checkName, scalar, typed, jsonOf, fillText, bodyText, toYaml, endpointYaml, addEndpoint, newApiFile, apiFileName });
 })(typeof module === 'object' && module.exports ? module.exports : (globalThis.tinyprobeCore = {}));

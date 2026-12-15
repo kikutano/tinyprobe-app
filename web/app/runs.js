@@ -302,6 +302,61 @@ export function recordOutcome(path, finished, { to = null, before = null } = {})
   if (state.selection.kind === 'home') renderView();
 }
 
+/**
+ * The result of Run all workflows, above the runs: the verdict and the totals, then a line per workflow with the step
+ * that failed in it; a click goes there. While it runs it says how far it is.
+ */
+function suiteSummary() {
+  const badge = h('span', { class: 'badge badge-running' }, 'RUNNING');
+  const totals = h('strong');
+  const facts = h('span', { class: 'when' });
+  const list = h('ul');
+  const node = h('section', { class: 'suite-summary', role: 'status', hidden: true }, h('div', { class: 'suite-head' }, badge, totals, facts), list);
+  const verdict = (kind, text) => {
+    badge.className = `badge badge-${kind}`;
+    badge.textContent = text;
+  };
+  let count = 0;
+  // The line of the workflow that runs now.
+  let row;
+  return {
+    node,
+    start(total) {
+      count = total;
+      node.hidden = false;
+    },
+    workflow(name, part, view) {
+      const own = { mark: h('span', { class: 'mark', 'aria-hidden': 'true' }, '●'), result: h('span', { class: 'when' }, 'running'), failed: null };
+      const open = () => {
+        if (own.failed) view.select(own.failed.index);
+        part.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      };
+      own.line = h('li', null, own.mark, h('button', { type: 'button', class: 'link', onclick: open }, name), own.result);
+      list.append(own.line);
+      row = own;
+      totals.textContent = `Workflow ${list.children.length} of ${count}`;
+    },
+    step(event) {
+      if (!event.success) row.failed ??= event;
+    },
+    ended({ success, summary: s }) {
+      const { line, mark, result, failed } = row;
+      line.className = success ? 'passed' : 'failed';
+      mark.textContent = success ? '✓' : '✗';
+      // An item of a for_each step reports as `Name [2/3]`: the step is named without it.
+      result.textContent = `${s.passed_steps}/${s.total_steps} steps${failed ? ` · failed at step ${failed.index + 1}: ${failed.name.replace(/ \[\d+\/\d+\]$/, '')}` : ''}`;
+    },
+    finish({ success, summary: s }) {
+      node.classList.toggle('failed', !success);
+      verdict(success ? 'passed' : 'failed', success ? 'PASSED' : 'FAILED');
+      totals.textContent = `${s.passed_workflows} of ${s.total_workflows} workflows passed`;
+      facts.textContent = `${s.passed_steps}/${s.total_steps} steps · ${runView.formatDuration(s.duration_ms)}`;
+    },
+    /** The run ended before its last event: tinyprobe stopped, or the app did. */
+    stop: () => badge.textContent === 'RUNNING' && verdict('failed', 'STOPPED')
+  };
+}
+
 /** The folder as a suite: one run view per workflow, as they start. */
 export async function runAll() {
   const { node, body, signal } = panel(`All workflows of ${baseName(state.root)}`);
@@ -311,29 +366,26 @@ export async function runAll() {
   let currentFile = null;
   let events = 0;
   let firstUsed = false;
-  const summary = h('div', { class: 'suite-summary', hidden: true });
-  node.append(summary);
+  const summary = suiteSummary();
+  body.before(summary.node);
   try {
     const exit = await stream('/api/run', { root: state.root, files: [], env: state.environment }, event => {
       events++;
       if (event.event === 'run_started') {
         // The first workflow uses the panel's own view; each next one gets a view below it.
         const part = firstUsed ? h('div', { class: 'panel-body' }) : body;
-        if (firstUsed) node.insertBefore(part, summary);
+        if (firstUsed) node.append(part);
         current = firstUsed ? runView.create(part) : first;
         firstUsed = true;
         current.reset(event.workflow, state.environment);
+        summary.workflow(event.workflow, part, current);
         currentFile = state.model.workflows.find(w => state.root && slash(event.file).endsWith(`/${w.path}`))?.path ?? null;
       }
-      if (event.event === 'suite_started' || event.event === 'suite_finished') {
-        if (event.event === 'suite_finished') {
-          const s = event.summary;
-          summary.hidden = false;
-          summary.textContent = `${s.passed_workflows}/${s.total_workflows} workflows passed · ${s.passed_steps}/${s.total_steps} steps · ${runView.formatDuration(s.duration_ms)}`;
-        }
-        return;
-      }
+      if (event.event === 'suite_started') return summary.start(event.files.length);
+      if (event.event === 'suite_finished') return summary.finish(event);
       (current ?? first).apply(event);
+      if (event.event === 'step_completed') summary.step(event);
+      if (event.event === 'run_finished') summary.ended(event);
       if (event.event === 'run_finished' && currentFile) {
         recordOutcome(currentFile, event);
         renderSidebar();
@@ -343,4 +395,5 @@ export async function runAll() {
   } catch (e) {
     if (e.name !== 'AbortError' && !(e instanceof RestartError)) (current ?? first).error(e.message);
   }
+  summary.stop();
 }

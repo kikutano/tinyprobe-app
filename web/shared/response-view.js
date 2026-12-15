@@ -60,8 +60,16 @@
     return { kind: 'error', message };
   }
 
-  /** A JSON value as indented text, keys, strings, numbers and literals each in a span of its own class. */
-  function jsonNodes(value, indent, out) {
+  /**
+   * A JSON value as indented text, keys, strings, numbers and literals each in a span of its own class. `custom(value,
+   * indent)` may give the nodes of a value instead.
+   */
+  function jsonNodes(value, indent, out, custom) {
+    const own = custom?.(value, indent);
+    if (own) {
+      out.push(...own);
+      return out;
+    }
     const pad = '  '.repeat(indent);
     const push = (text, className) => out.push(className ? element('span', className, text) : document.createTextNode(text));
     if (Array.isArray(value)) {
@@ -69,7 +77,7 @@
       push('[\n');
       value.forEach((item, i) => {
         push(`${pad}  `);
-        jsonNodes(item, indent + 1, out);
+        jsonNodes(item, indent + 1, out, custom);
         push(i < value.length - 1 ? ',\n' : '\n');
       });
       push(`${pad}]`);
@@ -81,7 +89,7 @@
         push(`${pad}  `);
         push(JSON.stringify(k), 'json-key');
         push(': ');
-        jsonNodes(value[k], indent + 1, out);
+        jsonNodes(value[k], indent + 1, out, custom);
         push(i < keys.length - 1 ? ',\n' : '\n');
       });
       push(`${pad}}`);
@@ -95,17 +103,85 @@
     return out;
   }
 
+  /** The JSON object of an error's body, or null. */
+  function errorBody(summary) {
+    if (summary.status < 400) return null;
+    try {
+      const body = JSON.parse(summary.body);
+      return body && typeof body === 'object' && !Array.isArray(body) ? body : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * What an error says, to show before its body: the title and detail of a problem (RFC 9457) and its `errors` by
+   * field, as ASP.NET and others write them: `{ title, detail, errors: [{ field, messages }] }`. Null when it has none.
+   */
+  function problemOf(summary) {
+    const body = errorBody(summary) ?? {};
+    const text = value => (typeof value === 'string' && value !== '' ? value : null);
+    const fields = body.errors && typeof body.errors === 'object' && !Array.isArray(body.errors) ? Object.entries(body.errors) : [];
+    const problem = {
+      title: text(body.title),
+      detail: text(body.detail),
+      errors: fields.map(([field, messages]) => ({ field, messages: [messages].flat().map(m => (typeof m === 'string' ? m : JSON.stringify(m))) }))
+    };
+    return problem.title || problem.detail || problem.errors.length > 0 ? problem : null;
+  }
+
+  function problemNode({ title, detail, errors }) {
+    const box = element('div', 'response-lead');
+    if (title) box.append(element('strong', null, title));
+    if (detail) box.append(element('div', null, detail));
+    if (errors.length > 0) {
+      const table = element('table', 'response-fields');
+      for (const { field, messages } of errors) {
+        const row = element('tr');
+        const cell = element('td');
+        cell.append(...messages.map(m => element('div', null, m)));
+        row.append(element('th', null, field || 'body'), cell);
+        table.append(row);
+      }
+      box.append(table);
+    }
+    return box;
+  }
+
+  /**
+   * A long member of an error's body (the exception and stack trace of a backend in development) is folded: its size
+   * on a button that opens it. By its length, not its name: each framework has its own.
+   */
+  function folded(value, indent) {
+    const length = indent === 1 ? JSON.stringify(value).length : 0;
+    if (length < 1000) return null;
+    const rest = element('span');
+    rest.hidden = true;
+    rest.append(' ', ...jsonNodes(value, indent, []));
+    const toggle = element('button', 'json-fold', `▸ ${formatBytes(length)}`);
+    toggle.type = 'button';
+    toggle.setAttribute('aria-expanded', 'false');
+    toggle.addEventListener('click', () => {
+      rest.hidden = !rest.hidden;
+      toggle.textContent = `${rest.hidden ? '▸' : '▾'} ${formatBytes(length)}`;
+      toggle.setAttribute('aria-expanded', String(!rest.hidden));
+    });
+    return [toggle, rest];
+  }
+
   /** The body: JSON formatted and colored, anything else as it came. */
-  function bodyNode(body) {
+  function bodyNode(summary) {
     const pre = element('pre', 'response-body');
-    if (body === '') {
+    if (summary.body === '') {
       pre.append(element('span', 'response-muted', 'No body.'));
       return pre;
     }
+    const error = errorBody(summary);
     try {
-      pre.append(...jsonNodes(JSON.parse(body), 0, []));
+      // The errors by field are never folded: they are what one looks for.
+      pre.append(...jsonNodes(error ?? JSON.parse(summary.body), 0, [], error ? (value, indent) => (value === error.errors ? null : folded(value, indent)) : undefined));
     } catch {
-      pre.textContent = body;
+      pre.textContent = summary.body;
     }
     return pre;
   }
@@ -167,7 +243,7 @@
       head.append(copy);
     }
 
-    const body = bodyNode(summary.body);
+    const body = bodyNode(summary);
     const headers = element('table', 'response-headers');
     headers.hidden = true;
     for (const header of summary.headers) {
@@ -186,7 +262,19 @@
         }
       });
     }
-    root.append(head, body, headers);
+    root.append(head);
+    // Where a created resource is, or where a redirect goes.
+    const location = summary.status === 201 || (summary.status >= 300 && summary.status < 400) ? summary.headers.find(header => header.name.toLowerCase() === 'location') : null;
+    if (location) {
+      const lead = element('div', 'response-lead');
+      const line = element('div', 'response-muted', 'Location ');
+      line.append(element('code', null, location.value));
+      lead.append(line);
+      root.append(lead);
+    }
+    const problem = problemOf(summary);
+    if (problem) root.append(problemNode(problem));
+    root.append(body, headers);
     if (summary.truncated) root.append(element('div', 'response-muted response-note', 'The body is cut: only its first 1 MiB is shown.'));
   }
 
@@ -196,5 +284,5 @@
     return li;
   }
 
-  Object.assign(exports, { summarize, render, tone, formatDuration, formatBytes });
+  Object.assign(exports, { summarize, problemOf, jsonNodes, render, tone, formatDuration, formatBytes });
 })(typeof module === 'object' && module.exports ? module.exports : (globalThis.tinyprobeResponseView = {}));

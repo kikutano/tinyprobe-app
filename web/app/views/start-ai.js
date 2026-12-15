@@ -1,20 +1,32 @@
 // The way in (M8-2): a folder without tinyprobe files asks the user's coding agent to create the project, with the
 // tinyprobe MCP and its guide. Writing endpoints by hand stays one click away.
-import { h, projectName, showMessage, state } from '../base.js';
+import { h, projectName, projectPath, showMessage, state } from '../base.js';
 import { select } from '../render.js';
 
 // The agent picked in the tabs, while the page is open.
 let picked = 'claude';
 
-const AGENTS = [
-  { id: 'claude', label: 'Claude Code', how: 'In this folder, run:', snippet: 'claude mcp add tinyprobe -- tinyprobe mcp' },
-  {
-    id: 'vscode', label: 'VS Code (Copilot)',
-    how: 'With the tinyprobe extension, Copilot gets the tinyprobe tools on its own. Without it, add this to .vscode/mcp.json:',
-    snippet: '{\n  "servers": {\n    "tinyprobe": { "type": "stdio", "command": "tinyprobe", "args": ["mcp"] }\n  }\n}'
-  },
-  { id: 'cursor', label: 'Cursor', how: 'Add this to .cursor/mcp.json:', snippet: '{\n  "mcpServers": {\n    "tinyprobe": { "command": "tinyprobe", "args": ["mcp"] }\n  }\n}' }
-];
+// The project's folder is written out: a terminal opens in the home folder, and Claude Code keeps an MCP server added
+// with `claude mcp add` for the folder it ran in, so run from there the tools were missing in the project (2026-12-13).
+const agents = project => {
+  const folder = /^[\w@%+=:,./\\-]+$/.test(project) ? project : `"${project}"`;
+  return [
+    {
+      id: 'claude', label: 'Claude Code',
+      how: 'In a terminal: go to the project, add the tinyprobe tools there (Claude Code keeps them per folder), and start Claude Code in it.',
+      snippet: `cd ${folder}\nclaude mcp add tinyprobe -- tinyprobe mcp\nclaude`
+    },
+    {
+      id: 'vscode', label: 'VS Code (Copilot)',
+      how: `Open ${project} in VS Code. With the tinyprobe extension, Copilot gets the tinyprobe tools on its own; without it, add this to .vscode/mcp.json in the project:`,
+      snippet: '{\n  "servers": {\n    "tinyprobe": { "type": "stdio", "command": "tinyprobe", "args": ["mcp"] }\n  }\n}'
+    },
+    {
+      id: 'cursor', label: 'Cursor', how: `Open ${project} in Cursor and add this to .cursor/mcp.json in the project:`,
+      snippet: '{\n  "mcpServers": {\n    "tinyprobe": { "command": "tinyprobe", "args": ["mcp"] }\n  }\n}'
+    }
+  ];
+};
 
 export const PROMPT = 'This is my backend. Create the tinyprobe project for it: read `tinyprobe guide` first, then write the endpoints and the workflows in tinyprobe/, and check them with the tinyprobe tools until every workflow passes.';
 
@@ -29,7 +41,8 @@ function copyText(value, what) {
 }
 
 export function aiStartView() {
-  const agent = AGENTS.find(a => a.id === picked) ?? AGENTS[0];
+  const list = agents(projectPath(state.root));
+  const agent = list.find(a => a.id === picked) ?? list[0];
   const folder = projectName(state.root);
   const step = (number, title) => h('h2', null, h('span', { class: 'step-number', 'aria-hidden': 'true' }, number), title);
   return h('div', { class: 'ai-start' },
@@ -38,7 +51,7 @@ export function aiStartView() {
     h('p', { class: 'lead' }, `${folder} has no endpoints yet. Your coding agent reads the backend and writes the collection for you, in tinyprobe/: the endpoints, ready to send from here, and the workflows that check them. Three steps:`),
     h('section', { class: 'card card-first' },
       step('1', 'Connect tinyprobe to your agent'),
-      h('div', { class: 'tabs', role: 'group', 'aria-label': 'Your agent' }, AGENTS.map(a => h('button', {
+      h('div', { class: 'tabs', role: 'group', 'aria-label': 'Your agent' }, list.map(a => h('button', {
         type: 'button', class: `tab${a.id === agent.id ? ' selected' : ''}`, 'aria-pressed': String(a.id === agent.id),
         onclick: () => { picked = a.id; select({ kind: 'start' }); }
       }, a.label))),

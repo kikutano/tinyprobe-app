@@ -140,7 +140,8 @@ export function renderSidebar() {
         mark: outcome ? (outcome.success ? '✓' : '✗') : '○',
         markClass: outcome ? (outcome.success ? 'passed' : 'failed') : '',
         label: workflow.name,
-        title: outcome?.to ? `${workflow.path}: last run up to step ${outcome.to}, ${outcome.success ? 'passed' : 'failed'}` : workflow.path,
+        // On hover, what it checks (its `description`); the list itself stays one line per workflow.
+        title: [workflow.inspect.description, outcome?.to ? `${workflow.path}: last run up to step ${outcome.to}, ${outcome.success ? 'passed' : 'failed'}` : workflow.path].filter(Boolean).join('\n\n'),
         selected: isSelected('workflow', workflow.path),
         onclick: () => select({ kind: 'workflow', file: workflow.path })
       })));

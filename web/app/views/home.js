@@ -1,5 +1,5 @@
 // The first views: tinyprobe missing, no folder yet, and the overview of a folder.
-import { api, baseName, h, RestartError, runView, state } from '../base.js';
+import { api, h, projectName, RestartError, runView, state } from '../base.js';
 import { openFolderDialog } from '../dialogs.js';
 import { select } from '../render.js';
 import { runAll, runWorkflow } from '../runs.js';
@@ -76,10 +76,16 @@ function workflowTable(workflows) {
         h('span', { class: 'mark', 'aria-hidden': 'true' }, o ? (o.success ? '✓' : '✗') : '○'),
         h('span', { class: 'what' },
           h('button', { type: 'button', class: 'link', onclick: () => select({ kind: 'workflow', file: workflow.path }) }, workflow.name),
-          h('span', { class: 'file' }, `${workflow.path} · ${steps} ${steps === 1 ? 'step' : 'steps'}`)),
+          // What it checks, from the file's `description`: a name such as "Products" alone does not say.
+          workflow.inspect.description ? h('span', { class: 'description', title: workflow.inspect.description }, workflow.inspect.description) : null,
+          // The file apart, on a line of its own; the number of steps stands out from it.
+          h('span', { class: 'facts' }, h('span', { class: 'file' }, workflow.path), h('span', { class: 'step-count' }, `${steps} ${steps === 1 ? 'step' : 'steps'}`))),
+        // The outcome first, in bold and in its color; how long and when under it, smaller.
         h('span', { class: 'last', title: o?.environment ? `with ${o.environment}` : '' }, o
-          ? `${o.passed}/${o.total} passed${o.failed ? ` · ${o.failed} failed` : ''}${o.skipped ? ` · ${o.skipped} skipped` : ''}${o.to ? ` · up to step ${o.to}` : ''} · ${runView.formatDuration(o.duration)} · ${ago(o.at)}`
-          : 'not run yet'),
+          ? [h('span', { class: 'verdict', title: o.total !== steps ? `${o.total} results: each item of a for_each step counts once` : null },
+              `${o.passed}/${o.total} passed${o.failed ? ` · ${o.failed} failed` : ''}`),
+            h('span', { class: 'when' }, [o.skipped ? `${o.skipped} skipped` : null, o.to ? `up to step ${o.to}` : null, runView.formatDuration(o.duration), ago(o.at)].filter(Boolean).join(' · '))]
+          : h('span', { class: 'when' }, 'not run yet')),
         h('button', { type: 'button', class: 'button small', title: `Run ${workflow.name}`, onclick: () => runWorkflow(workflow) }, '▶ Run'));
     })));
 }
@@ -89,7 +95,7 @@ export function homeView() {
   const endpoints = m.apis.reduce((sum, file) => sum + file.endpoints.length, 0);
   const empty = endpoints === 0 && m.workflows.length === 0 && m.sequences.length === 0 && m.invalid.length === 0;
   return h('div', null,
-    h('h1', null, baseName(state.root)),
+    h('h1', null, projectName(state.root)),
     h('div', { class: 'where' }, state.root),
     h('div', { class: 'counts' },
       h('span', { class: 'count' }, h('strong', null, endpoints), endpoints === 1 ? 'endpoint' : 'endpoints'),
@@ -98,7 +104,7 @@ export function homeView() {
       h('span', { class: 'count' }, h('strong', null, state.listing.environments.length), state.listing.environments.length === 1 ? 'environment' : 'environments')),
     h('div', { class: 'actions' },
       m.workflows.length > 0 ? h('button', { type: 'button', class: 'button primary', onclick: runAll }, '▶ Run all workflows') : null,
-      h('button', { type: 'button', class: 'button', onclick: () => select({ kind: 'new' }) }, '+ New request')),
+      h('button', { type: 'button', class: 'button', onclick: () => select({ kind: 'new' }) }, '+ New endpoint')),
     state.listing.truncated ? h('div', { class: 'notice info' }, `Only the first 500 YAML files are listed: open the tinyprobe/ folder of the project instead of the whole project.`) : null,
     m.workflows.length > 0 ? workflowTable(m.workflows) : null,
     m.invalid.length > 0 ? h('div', { class: 'notice' },
@@ -106,7 +112,7 @@ export function homeView() {
       h('ul', null, m.invalid.flatMap(file => file.errors.map(e => h('li', null, e.text))))) : null,
     empty ? h('div', { class: 'notice info' },
       h('strong', null, 'No tinyprobe files here yet. '),
-      'Add a request with + New request, or ask your coding agent to write them: the prompts are in the ',
+      'Add an endpoint with + New endpoint, or ask your coding agent to write them: the prompts are in the ',
       h('a', { class: 'link', href: 'https://github.com/kikutano/tinyprobe#migrate-with-your-ai', target: '_blank', rel: 'noreferrer' }, 'tinyprobe README'), '.') : null,
     h('p', { class: 'aside' }, 'A request sent from here remembers nothing for the next one. To pass a token or an id from one request to another, a workflow saves it with save: and every run starts from zero.'));
 }

@@ -55,6 +55,11 @@
   function createRunView(root) {
     let state;
     let selected = null;
+    // The request and the response of a step start closed: the checks are the result, the exchange is there when
+    // wanted. One opened stays open on the other steps, until it is closed again.
+    const opened = new Set();
+    // The layout follows the width of the view, not of the window: in the app it sits next to a sidebar.
+    root.classList.add('run-view');
 
     /**
      * Starts a new run. With `{ call: true }` it is a single request (`tinyprobe call`), not a test: it shows the
@@ -322,29 +327,37 @@
 
       // What was sent first, then what came back.
       if (r.request) {
-        node.append(section(`Request  ${r.request.method} ${r.request.url}`, r.request.headers, prettyBody(r.request.body), null));
+        node.append(section('request', `Request  ${r.request.method} ${r.request.url}`, r.request.headers, prettyBody(r.request.body), null));
       }
       if (r.response) {
-        node.append(section(`Response  ${r.response.status} ${r.response.reason ?? ''}`, r.response.headers,
+        node.append(section('response', `Response  ${r.response.status} ${r.response.reason ?? ''}`, r.response.headers,
           prettyBody(r.response.body), r.response.body_truncated ? 'The body was cut at 1 MiB.' : null));
       }
       return node;
     }
 
+    /** Each check in a box of its own: what is checked, for a failed one the value found under it, and on the right its
+     * verdict in words ("passed", "failed"), which reads as a test result more than a mark does. */
     function checks(assertions) {
       const list = element('ul', 'checks');
       for (const a of assertions) {
-        const item = element('li', a.passed ? 'check-passed' : 'check-failed');
-        item.append(element('span', 'icon', a.passed ? '✓' : '✗'), element('span', null, `${a.subject} ${a.condition}`));
-        if (!a.passed) item.append(element('span', 'actual', `actual ${a.actual}`));
+        const item = element('li', `check ${a.passed ? 'check-passed' : 'check-failed'}`);
+        const text = element('div', 'check-text');
+        const what = element('div', 'check-what');
+        what.append(element('span', 'check-subject', a.subject), ' ', element('span', 'check-condition', a.condition));
+        text.append(what);
+        if (!a.passed) text.append(element('div', 'actual', `actual ${a.actual}`));
+        item.append(text, element('span', 'check-verdict', a.passed ? 'passed' : 'failed'));
         list.append(item);
       }
       return list;
     }
 
-    function section(title, headers, bodyText, note) {
+    function section(kind, title, headers, bodyText, note) {
       const node = element('details', 'exchange');
-      node.open = true;
+      // A single request is its response: open. A step's exchange as the user left it.
+      node.open = state.call || opened.has(kind);
+      node.addEventListener('toggle', () => { if (node.open) opened.add(kind); else opened.delete(kind); });
       node.append(element('summary', null, title));
       if (headers.length > 0) node.append(table(headers.map(h => [h.name, h.value])));
       if (bodyText) node.append(element('pre', 'body', bodyText));
